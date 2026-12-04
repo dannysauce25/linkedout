@@ -18,7 +18,6 @@ public class SideQuest {
     private String progressLevel;
     private final Location location; // latitude and longitude, validated by Location
     private final List<String> interests;
-    private boolean isStarred;
     private final String questType; // either CUSTOM_QUEST or DEFAULT_QUEST
 
     public SideQuest(String name,
@@ -52,7 +51,6 @@ public class SideQuest {
         this.progressLevel = progressLevel;
         this.location = location;
         this.interests = List.copyOf(interests);
-        this.isStarred = isStarred;
         this.questType = questType;
 
     }

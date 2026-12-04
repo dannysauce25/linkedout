@@ -241,6 +241,7 @@ public class SideQuestDataAccessObject implements AddSideQuestDataAccessInterfac
 
         row[INTERESTS] = String.join(SEPARATOR, sideQuest.getInterests());
         row[QUEST_TYPE] = sideQuest.getQuestType();
+        row[IS_STARRED] = "false";
         return row;
     }
 
