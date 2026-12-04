@@ -1,11 +1,6 @@
 package entity;
 import java.util.List;
 
-//From Pauline: Please add the following attributes and methods:
-//IsStarred, not a final attribute is set by the user by clicking a button (aka I believe this should be a public attribute) 
-    //1. Any quest regardless of its progress level can be starred and can be unstarred at any time. 
-    //2. The default for any side quest will be unstarred.
-
 public class SideQuest {
     public static final String CUSTOM_QUEST = "custom quest";   // entered by a user
     public static final String DEFAULT_QUEST = "default quest"; // ships with the app
@@ -114,10 +109,6 @@ public class SideQuest {
 
     public String getProgressLevel() {
         return progressLevel;
-    }
-
-    public boolean isStarred() {
-        return isStarred;
     }
 
     public String getQuestType() {
