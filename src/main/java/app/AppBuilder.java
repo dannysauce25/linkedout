@@ -1,13 +1,7 @@
 package app;
 
-import data_access.DefaultUserLocationDataAccess;
-import data_access.FileQuestLocationDataAccess;
-import data_access.FileUserDataAccessObject;
-import data_access.FileUserQuestDataAccessObject;
-import data_access.JournalEntryStorage;
-import data_access.LanguageToolJournalSpellingGateway;
-import data_access.RecommendQuestDataAccess;
-import data_access.SideQuestDataAccessObject;
+import data_access.*;
+import entity.QuestStatus;
 import entity.SearchArea;
 import entity.User;
 import entity.UserQuest;
@@ -30,10 +24,7 @@ import interface_adapter.journal.JournalEntryController;
 import interface_adapter.log_in.LoginController;
 import interface_adapter.log_in.LoginPresenter;
 import interface_adapter.log_in.LoginViewModel;
-import interface_adapter.recommend.QuestSummary;
-import interface_adapter.recommend.RecommendController;
-import interface_adapter.recommend.RecommendPresenter;
-import interface_adapter.recommend.RecommendViewModel;
+import interface_adapter.recommend.*;
 import interface_adapter.set_profile_picture.SetProfilePictureController;
 import interface_adapter.set_profile_picture.SetProfilePicturePresenter;
 import interface_adapter.set_profile_picture.SetProfilePictureViewModel;
@@ -55,9 +46,7 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.swing.*;
@@ -137,6 +126,9 @@ public class AppBuilder {
     private RecommendViewModel recommendViewModel;
     private RecommendController recommendController;
     private RecommendQuestDataAccess recommendDataAccess;
+    private final Map<String, QuestSummary> startedRecommendations = new LinkedHashMap<>();
+    private List<QuestSummary> originalRanking = List.of();
+    private List<QuestSummary> lastPublished = List.of();
 
     /**
      * Adds the Add Side Quest page (Use Case 6) and wires its use case to the CSV storage.
@@ -194,7 +186,8 @@ public class AppBuilder {
         recommendViewModel = new RecommendViewModel();
         // Sample quests for now; switch to the file-based storage together with the map.
         // Hearts show the logged-in user's own stars, not the shared column in the quest CSV.
-        recommendDataAccess = new RecommendQuestDataAccess(sideQuestDataAccess::getAllQuests);
+        recommendDataAccess = new RecommendQuestDataAccess(new AvailableQuests(
+                sideQuestDataAccess::getAllQuests, userQuestDataAccess::getUserQuests, this::currentUsername));
         RecommendPresenter presenter = new RecommendPresenter(recommendViewModel, viewManagerModel);
         recommendController = new RecommendController(
                 new RecommendInteractor(recommendDataAccess, presenter));
@@ -423,7 +416,10 @@ public class AppBuilder {
         // "Start Quest" accepts the quest (Use Case 2.1)
         // on both the Home page's carousel and the recommendation page.
         Consumer<QuestSummary> openQuest = dashboardEnabled
-                ? quest -> homeAcceptQuestController.execute(quest.getId())
+                ? quest -> {
+            homeAcceptQuestController.execute(quest.getId());
+            removeIfStarted(quest);
+        }
                 : quest -> JOptionPane.showMessageDialog(pages,
                         "Starting \"" + quest.getName() + "\" needs the dashboard use cases.",
                         "Start quest", JOptionPane.INFORMATION_MESSAGE);
@@ -433,6 +429,10 @@ public class AppBuilder {
         // The Home page's "Recommended for you" row follows the same results (or asks for the
         // questionnaire while there are none).
         new RecommendedCarouselBinder(homePage, recommendViewModel, openQuest);
+        if (dashboardEnabled) {
+            // A cancel (or any other dashboard change) re-checks which started quests are cancelled again.
+            dashboardViewModel.addPropertyChangeListener(event -> restoreCancelledRecommendations());
+        }
 
         // After a successful questionnaire the presenter asks for the recommendation page.
         viewManagerModel.addPropertyChangeListener(
@@ -446,6 +446,67 @@ public class AppBuilder {
                 layout.show(pages, RecommendViewModel.RECOMMENDATION_VIEW);
             }
         });
+    }
+
+    /** Drops the quest from the recommendations once it is in progress, so its card disappears. */
+    private void removeIfStarted(QuestSummary quest) {
+        UserQuest progress = userQuestDataAccess.getUserQuest(currentUsername(), quest.getId());
+        if (progress == null || progress.getStatus() == QuestStatus.CANCELLED) {
+            return;
+        }
+        RecommendState state = recommendViewModel.getState();
+        List<QuestSummary> current = state.getQuestSummaries();
+        if (current != lastPublished) {
+            // These are fresh questionnaire results, so start tracking from them.
+            originalRanking = new ArrayList<>(current);
+            startedRecommendations.clear();
+        }
+        startedRecommendations.put(quest.getId(), quest);
+        List<QuestSummary> remaining = new ArrayList<>(current);
+        remaining.removeIf(summary -> summary.getId().equals(quest.getId()));
+        publishRecommendations(remaining);
+    }
+
+    /** Puts cancelled quests back into the recommendations at their original rank. */
+    private void restoreCancelledRecommendations() {
+        RecommendState state = recommendViewModel.getState();
+        List<QuestSummary> current = state.getQuestSummaries();
+        if (current != lastPublished) {
+            // A new questionnaire run already includes cancelled quests, so there is nothing to restore.
+            startedRecommendations.clear();
+            return;
+        }
+        Set<String> visible = new HashSet<>();
+        for (QuestSummary summary : current) {
+            visible.add(summary.getId());
+        }
+        boolean restoredAny = false;
+        for (Iterator<QuestSummary> it = startedRecommendations.values().iterator(); it.hasNext();) {
+            QuestSummary summary = it.next();
+            UserQuest progress = userQuestDataAccess.getUserQuest(currentUsername(), summary.getId());
+            if (progress != null && progress.getStatus() == QuestStatus.CANCELLED) {
+                visible.add(summary.getId());
+                it.remove();
+                restoredAny = true;
+            }
+        }
+        if (!restoredAny) {
+            return;
+        }
+        List<QuestSummary> rebuilt = new ArrayList<>();
+        for (QuestSummary summary : originalRanking) {
+            if (visible.contains(summary.getId())) {
+                rebuilt.add(summary);
+            }
+        }
+        publishRecommendations(rebuilt);
+    }
+
+    private void publishRecommendations(List<QuestSummary> summaries) {
+        RecommendState state = recommendViewModel.getState();
+        state.setQuestSummaries(summaries);
+        lastPublished = state.getQuestSummaries();
+        recommendViewModel.firePropertyChanged();
     }
 
     private static HomePageView createHomePage() {
